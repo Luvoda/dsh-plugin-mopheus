@@ -1,0 +1,3 @@
+- insert:
+    - id: mopheus-cli
+      name: dsh-plugin-mopheus
