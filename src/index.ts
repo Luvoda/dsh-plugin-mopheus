@@ -1,11 +1,7 @@
-import { spawn } from 'node:child_process'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-
-/** Output kept per stream; anything beyond this is truncated. */
-const MAX_STREAM_CHARS = 200_000
-/** Default upper bound for a single CLI invocation. */
-const DEFAULT_TIMEOUT_MS = 120_000
+import { DEFAULT_TIMEOUT_MS, runCli } from './cli.js'
+import { startDashboardServer } from './server.js'
 
 export const name = 'dsh-plugin-mopheus'
 export const inject = ['tools']
@@ -17,101 +13,31 @@ export interface Config {
   defaultWorkspaceId?: string
   /** Default timeout in milliseconds. */
   timeoutMs?: number
+  /** Loopback port of the ticket dashboard served to the sidebar iframe. */
+  port?: number
 }
 
-interface CliResult {
-  stdout: string
-  stderr: string
-  exitCode: number
-}
-
-class CliSpawnError extends Error {}
-
-function truncate(text: string): string {
-  if (text.length <= MAX_STREAM_CHARS) return text
-  return `${text.slice(0, MAX_STREAM_CHARS)}\n…[truncated ${text.length - MAX_STREAM_CHARS} characters]`
-}
-
-function runCli(
-  binary: string,
-  argv: string[],
-  options: { cwd?: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal: AbortSignal },
-): Promise<CliResult> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binary, argv, {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-
-    let stdout = ''
-    let stderr = ''
-    let settled = false
-
-    const finish = (result: CliResult) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      options.signal.removeEventListener('abort', onAbort)
-      resolve(result)
-    }
-
-    const fail = (error: Error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      options.signal.removeEventListener('abort', onAbort)
-      reject(error)
-    }
-
-    const onAbort = () => {
-      child.kill('SIGTERM')
-      const error = new Error('mopheus call aborted')
-      error.name = 'AbortError'
-      fail(error)
-    }
-
-    const timer = setTimeout(() => {
-      child.kill('SIGTERM')
-      fail(new Error(`mopheus call timed out after ${options.timeoutMs}ms`))
-    }, options.timeoutMs)
-
-    if (options.signal.aborted) {
-      onAbort()
-      return
-    }
-    options.signal.addEventListener('abort', onAbort, { once: true })
-
-    child.stdout.setEncoding('utf8')
-    child.stderr.setEncoding('utf8')
-    child.stdout.on('data', (chunk: string) => {
-      stdout = truncate(stdout + chunk)
-    })
-    child.stderr.on('data', (chunk: string) => {
-      stderr = truncate(stderr + chunk)
-    })
-
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') {
-        fail(new CliSpawnError(`找不到 mopheus 可执行文件（${binary}）。请确认它已安装并在 PATH 中。`))
-        return
-      }
-      fail(error)
-    })
-
-    child.on('close', (code, signal) => {
-      finish({
-        stdout,
-        stderr,
-        exitCode: typeof code === 'number' ? code : signal ? -1 : 0,
-      })
-    })
-  })
-}
+const DEFAULT_DASHBOARD_PORT = 43123
 
 export function apply(ctx: Context, config: Config = {}) {
   const binary = config.binary ?? 'mopheus'
   const defaultTimeout = config.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const port = config.port ?? DEFAULT_DASHBOARD_PORT
+
+  ctx.effect(() => {
+    const lifetime = new AbortController()
+    const server = startDashboardServer({
+      binary,
+      workspaceId: config.defaultWorkspaceId,
+      timeoutMs: defaultTimeout,
+      port,
+      signal: lifetime.signal,
+    })
+    return () => {
+      lifetime.abort()
+      server.close()
+    }
+  }, 'mopheus: dashboard server')
 
   ctx.tools.register(defineTool({
     name: 'mopheus',

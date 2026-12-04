@@ -1,13 +1,26 @@
 # dsh-plugin-mopheus
 
-把 Mopheus CLI 包装成 [DeepSeek Harness](https://dshai.org)（DSH）工具，让 DSH 里的模型可以直接执行 `mopheus` 子命令。
+把 Mopheus CLI 包装成 [DeepSeek Harness](https://dshai.org)（DSH）工具，并在 DSH 左侧栏提供一个 Mopheus 工单看板。
 
-插件本身是标准的 Cordis 插件，注册一个名为 `mopheus` 的工具，内部调用本机的 `mopheus` 可执行文件。
+插件由两半组成：
+
+- Host 半：注册 `mopheus` 工具，同时在 `127.0.0.1` 启动只绑定本机的看板服务
+- Client 半：在 DSH 侧边栏注册「工单」入口，主区域用 iframe 展示看板
 
 ## 要求
 
 - DSH `0.2.x`
 - 本机已安装 Mopheus CLI，且 `mopheus` 在 `PATH` 中
+
+## 工单看板
+
+打开 DSH 左侧栏的「工单」入口，可以看到：
+
+- 项目筛选、状态筛选、标题/描述搜索
+- 工单卡片列表：编号、标题、状态徽章、优先级、负责人、更新时间
+- 分页
+
+数据来自 `mopheus project list` 和 `mopheus ticket list --output json`，内存缓存 15 秒。看板服务只监听 `127.0.0.1`，端口默认 `43123`，可通过下面的 `port` 配置修改。
 
 ## 安装
 
@@ -72,6 +85,7 @@ allowBuilds:
 | `binary` | `mopheus` | 可执行文件路径或名称 |
 | `defaultWorkspaceId` | 无 | 未在调用里指定 workspaceId 时使用 |
 | `timeoutMs` | `120000` | 默认超时时间 |
+| `port` | `43123` | 看板服务端口，同时用于侧边栏 iframe |
 
 ## 开发
 
